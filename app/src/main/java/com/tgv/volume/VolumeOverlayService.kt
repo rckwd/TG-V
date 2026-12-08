@@ -12,11 +12,13 @@ import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import kotlin.math.abs
@@ -27,7 +29,7 @@ class VolumeOverlayService : Service() {
         const val CHANNEL_ID = "tgv_volume_channel"
         const val NOTIF_ID = 101
         const val ACTION_UPDATE = "com.tgv.volume.ACTION_UPDATE"
-        const val ACTION_SHOW_BUBBLE = "com.tgv.volume.ACTION_SHOW_BUBBLE"
+        const val ACTION_TOGGLE_BUBBLE = "com.tgv.volume.ACTION_TOGGLE_BUBBLE"
     }
 
     private var dynamicsProcessing: DynamicsProcessing? = null
@@ -46,7 +48,9 @@ class VolumeOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_SHOW_BUBBLE -> showBubbleIfPermitted()
+            ACTION_TOGGLE_BUBBLE -> {
+                if (overlayView == null) showBubbleIfPermitted() else removeBubble()
+            }
             else -> {
                 applyAudioGain()
                 syncOverlayUi()
@@ -128,6 +132,11 @@ class VolumeOverlayService : Service() {
         syncOverlayUi()
     }
 
+    private fun removeBubble() {
+        overlayView?.let { windowManager?.removeView(it) }
+        overlayView = null
+    }
+
     private fun setupOverlayInteractions(view: View) {
         val dragHandle = view.findViewById<TextView>(R.id.btnDragHandle)
         val tvDb = view.findViewById<TextView>(R.id.tvBubbleDb)
@@ -170,7 +179,6 @@ class VolumeOverlayService : Service() {
             }
         }
 
-        // Geser dari ikon titik-titik atau angka dB; ketuk angka dB untuk ON/OFF cepat
         attachDrag(dragHandle)
         attachDrag(tvDb) {
             val next = !VolumePrefs.isEnabled(this)
@@ -194,22 +202,51 @@ class VolumeOverlayService : Service() {
         btnUp.setOnClickListener { stepVolume(+2) }
     }
 
+    private fun dpToPx(dp: Float): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics).toInt()
+
     private fun syncOverlayUi() {
         val view = overlayView ?: return
         val enabled = VolumePrefs.isEnabled(this)
         val db = VolumePrefs.getGainDb(this)
+        val alphaPct = VolumePrefs.getOverlayAlpha(this)
+        val scale = VolumePrefs.getOverlayScale(this) / 100f
+
+        // Apply transparency
+        view.alpha = alphaPct / 100f
+
+        // Apply dynamic sizing so the hit-box also shrinks/grows cleanly
+        val root = view.findViewById<LinearLayout>(R.id.overlayRoot)
+        val dragHandle = view.findViewById<TextView>(R.id.btnDragHandle)
         val tvDb = view.findViewById<TextView>(R.id.tvBubbleDb)
+        val btnDown = view.findViewById<TextView>(R.id.btnVolDown)
+        val btnUp = view.findViewById<TextView>(R.id.btnVolUp)
+
+        val btnSize = dpToPx(30f * scale)
+        val dbWidth = dpToPx(46f * scale)
+
+        root.setPadding(dpToPx(6f * scale), dpToPx(4f * scale), dpToPx(6f * scale), dpToPx(4f * scale))
+
+        dragHandle.layoutParams = dragHandle.layoutParams.apply { height = btnSize }
+        dragHandle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * scale)
+
+        btnDown.layoutParams = btnDown.layoutParams.apply { width = btnSize; height = btnSize }
+        btnDown.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * scale)
+
+        btnUp.layoutParams = btnUp.layoutParams.apply { width = btnSize; height = btnSize }
+        btnUp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * scale)
+
+        tvDb.layoutParams = tvDb.layoutParams.apply { width = dbWidth; height = btnSize }
+        tvDb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * scale)
         tvDb.text = if (enabled) "${db}dB" else "OFF"
         tvDb.setTextColor(if (enabled) 0xFF38BDF8.toInt() else 0xFF94A3B8.toInt())
+
+        overlayParams?.let { windowManager?.updateViewLayout(view, it) }
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "TG-V Volume Service",
-                NotificationManager.IMPORTANCE_LOW
-            )
+            val channel = NotificationChannel(CHANNEL_ID, "TG-V Volume Service", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
@@ -219,9 +256,8 @@ class VolumeOverlayService : Service() {
         val db = VolumePrefs.getGainDb(this)
         val text = if (enabled) "Aktif: $db dB (di bawah standar HP)" else "Standby (Nonaktif)"
 
-        val openIntent = Intent(this, MainActivity::class.java)
         val pending = PendingIntent.getActivity(
-            this, 0, openIntent,
+            this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -240,8 +276,7 @@ class VolumeOverlayService : Service() {
 
     override fun onDestroy() {
         releaseDynamicsProcessing()
-        overlayView?.let { windowManager?.removeView(it) }
-        overlayView = null
+        removeBubble()
         super.onDestroy()
     }
 }

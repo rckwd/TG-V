@@ -22,7 +22,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
+            android:layout_marginBottom="16dp"
             android:text="Tong Gandeng - Volume (Ultra Quiet sampai -30 dB)"
             android:textColor="#94A3B8"
             android:textSize="13sp" />
@@ -31,7 +31,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="14dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
             android:padding="16dp">
@@ -76,7 +76,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="14dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
             android:padding="16dp">
@@ -88,58 +88,27 @@
                 android:gravity="center"
                 android:text="-15 dB"
                 android:textColor="#38BDF8"
-                android:textSize="36sp"
+                android:textSize="34sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
-                android:gravity="center"
-                android:text="Lebih pelan dari level 1 bawaan HP"
-                android:textColor="#94A3B8"
-                android:textSize="12sp" />
 
             <SeekBar
                 android:id="@+id/seekDb"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:max="30"
                 android:progress="15" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="-30 dB (Paling Pelan)"
-                    android:textColor="#64748B"
-                    android:textSize="11sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="0 dB (Normal)"
-                    android:textColor="#64748B"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <!-- Preset Buttons -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="12dp"
                 android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btnPreset30"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="38dp"
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:backgroundTint="#334155"
@@ -150,7 +119,7 @@
                 <Button
                     android:id="@+id/btnPreset20"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="38dp"
                     android:layout_marginHorizontal="4dp"
                     android:layout_weight="1"
                     android:backgroundTint="#334155"
@@ -161,7 +130,7 @@
                 <Button
                     android:id="@+id/btnPreset10"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="38dp"
                     android:layout_marginHorizontal="4dp"
                     android:layout_weight="1"
                     android:backgroundTint="#334155"
@@ -172,7 +141,7 @@
                 <Button
                     android:id="@+id/btnPreset0"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="38dp"
                     android:layout_marginStart="4dp"
                     android:layout_weight="1"
                     android:backgroundTint="#334155"
@@ -182,21 +151,70 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Floating Bubble Control -->
+        <!-- Card Tampilan Floating (Transparansi & Ukuran) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="Tampilan Floating Pill"
+                android:textColor="#F8FAFC"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvAlphaLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Transparansi: 75%"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/seekAlpha"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:max="80"
+                android:progress="55" />
+
+            <TextView
+                android:id="@+id/tvScaleLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ukuran Floating: 85%"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/seekScale"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="70"
+                android:progress="25" />
+        </LinearLayout>
+
         <Button
             android:id="@+id/btnOverlay"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_marginBottom="10dp"
             android:backgroundTint="#38BDF8"
-            android:text="Munculkan Floating Bubble"
+            android:text="Munculkan / Sembunyikan Floating"
             android:textColor="#0F172A"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnBatterySettings"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="42dp"
             android:backgroundTint="#1E293B"
             android:text="Atur Baterai Tanpa Pembatasan (MIUI/Redmi)"
             android:textColor="#CBD5E1"
