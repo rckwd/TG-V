@@ -11,17 +11,15 @@ import android.graphics.PixelFormat
 import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.NotificationCompat
+import kotlin.math.abs
 
 class VolumeOverlayService : Service() {
 
@@ -48,9 +46,7 @@ class VolumeOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_SHOW_BUBBLE -> {
-                showBubbleIfPermitted()
-            }
+            ACTION_SHOW_BUBBLE -> showBubbleIfPermitted()
             else -> {
                 applyAudioGain()
                 syncOverlayUi()
@@ -79,7 +75,6 @@ class VolumeOverlayService : Service() {
                     false, 0,
                     false
                 ).build()
-                // Session 0 = global output mix (seluruh suara media/aplikasi HP)
                 dynamicsProcessing = DynamicsProcessing(0, 0, config)
             }
             dynamicsProcessing?.setInputGainAllChannelsTo(db.toFloat())
@@ -100,15 +95,14 @@ class VolumeOverlayService : Service() {
     }
 
     private fun showBubbleIfPermitted() {
-        if (!android.provider.Settings.canDrawOverlays(this)) return
+        if (!Settings.canDrawOverlays(this)) return
         if (overlayView != null) {
             syncOverlayUi()
             return
         }
 
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val inflater = LayoutInflater.from(this)
-        overlayView = inflater.inflate(R.layout.overlay_bubble, null)
+        overlayView = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
 
         val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -125,8 +119,8 @@ class VolumeOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 320
+            x = 24
+            y = 300
         }
 
         setupOverlayInteractions(overlayView!!)
@@ -135,109 +129,78 @@ class VolumeOverlayService : Service() {
     }
 
     private fun setupOverlayInteractions(view: View) {
-        val collapsed = view.findViewById<LinearLayout>(R.id.bubbleCollapsed)
-        val expanded = view.findViewById<LinearLayout>(R.id.bubbleExpanded)
-        val btnClose = view.findViewById<TextView>(R.id.btnClosePanel)
-        val switchActive = view.findViewById<SwitchCompat>(R.id.switchOverlayActive)
-        val seekDb = view.findViewById<SeekBar>(R.id.seekOverlayDb)
+        val dragHandle = view.findViewById<TextView>(R.id.btnDragHandle)
+        val tvDb = view.findViewById<TextView>(R.id.tvBubbleDb)
+        val btnDown = view.findViewById<TextView>(R.id.btnVolDown)
+        val btnUp = view.findViewById<TextView>(R.id.btnVolUp)
 
-        // Draggable bubble + tap to expand
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-        var isClick = false
+        fun attachDrag(target: View, onTap: (() -> Unit)? = null) {
+            var initialX = 0
+            var initialY = 0
+            var touchX = 0f
+            var touchY = 0f
+            var isClick = false
 
-        collapsed.setOnTouchListener { _, event ->
-            val params = overlayParams ?: return@setOnTouchListener false
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    isClick = true
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - initialTouchX).toInt()
-                    val dy = (event.rawY - initialTouchY).toInt()
-                    if (kotlin.math.abs(dx) > 10 || kotlin.math.abs(dy) > 10) {
-                        isClick = false
+            target.setOnTouchListener { _, event ->
+                val params = overlayParams ?: return@setOnTouchListener false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        touchX = event.rawX
+                        touchY = event.rawY
+                        isClick = true
+                        true
                     }
-                    params.x = initialX + dx
-                    params.y = initialY + dy
-                    windowManager?.updateViewLayout(view, params)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (isClick) {
-                        collapsed.visibility = View.GONE
-                        expanded.visibility = View.VISIBLE
-                        syncOverlayUi()
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - touchX).toInt()
+                        val dy = (event.rawY - touchY).toInt()
+                        if (abs(dx) > 8 || abs(dy) > 8) isClick = false
+                        params.x = initialX + dx
+                        params.y = initialY + dy
+                        windowManager?.updateViewLayout(view, params)
+                        true
                     }
-                    true
+                    MotionEvent.ACTION_UP -> {
+                        if (isClick) onTap?.invoke()
+                        true
+                    }
+                    else -> false
                 }
-                else -> false
             }
         }
 
-        btnClose.setOnClickListener {
-            expanded.visibility = View.GONE
-            collapsed.visibility = View.VISIBLE
-        }
-
-        switchActive.setOnCheckedChangeListener { _, isChecked ->
-            VolumePrefs.setEnabled(this, isChecked)
+        // Geser dari ikon titik-titik atau angka dB; ketuk angka dB untuk ON/OFF cepat
+        attachDrag(dragHandle)
+        attachDrag(tvDb) {
+            val next = !VolumePrefs.isEnabled(this)
+            VolumePrefs.setEnabled(this, next)
             applyAudioGain()
             syncOverlayUi()
             updateNotification()
         }
 
-        seekDb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    val db = progress - 30 // 0..30 -> -30..0 dB
-                    VolumePrefs.setGainDb(this@VolumeOverlayService, db)
-                    if (!VolumePrefs.isEnabled(this@VolumeOverlayService)) {
-                        VolumePrefs.setEnabled(this@VolumeOverlayService, true)
-                    }
-                    applyAudioGain()
-                    syncOverlayUi()
-                    updateNotification()
-                }
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        fun setPreset(db: Int) {
-            VolumePrefs.setGainDb(this, db)
+        fun stepVolume(delta: Int) {
+            val current = VolumePrefs.getGainDb(this)
+            val nextDb = (current + delta).coerceIn(-30, 0)
+            VolumePrefs.setGainDb(this, nextDb)
             VolumePrefs.setEnabled(this, true)
             applyAudioGain()
             syncOverlayUi()
             updateNotification()
         }
 
-        view.findViewById<Button>(R.id.btnOv30).setOnClickListener { setPreset(-30) }
-        view.findViewById<Button>(R.id.btnOv20).setOnClickListener { setPreset(-20) }
-        view.findViewById<Button>(R.id.btnOv10).setOnClickListener { setPreset(-10) }
-        view.findViewById<Button>(R.id.btnOv0).setOnClickListener { setPreset(0) }
+        btnDown.setOnClickListener { stepVolume(-2) }
+        btnUp.setOnClickListener { stepVolume(+2) }
     }
 
     private fun syncOverlayUi() {
         val view = overlayView ?: return
         val enabled = VolumePrefs.isEnabled(this)
         val db = VolumePrefs.getGainDb(this)
-
-        view.findViewById<TextView>(R.id.tvBubbleDb).text = if (enabled) "${db}dB" else "OFF"
-        view.findViewById<TextView>(R.id.tvOverlayDb).text = "$db dB"
-        view.findViewById<SeekBar>(R.id.seekOverlayDb).progress = db + 30
-
-        val sw = view.findViewById<SwitchCompat>(R.id.switchOverlayActive)
-        if (sw.isChecked != enabled) {
-            sw.isChecked = enabled
-        }
+        val tvDb = view.findViewById<TextView>(R.id.tvBubbleDb)
+        tvDb.text = if (enabled) "${db}dB" else "OFF"
+        tvDb.setTextColor(if (enabled) 0xFF38BDF8.toInt() else 0xFF94A3B8.toInt())
     }
 
     private fun createNotificationChannel() {
@@ -247,8 +210,7 @@ class VolumeOverlayService : Service() {
                 "TG-V Volume Service",
                 NotificationManager.IMPORTANCE_LOW
             )
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
@@ -273,8 +235,7 @@ class VolumeOverlayService : Service() {
     }
 
     private fun updateNotification() {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification())
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
     }
 
     override fun onDestroy() {
