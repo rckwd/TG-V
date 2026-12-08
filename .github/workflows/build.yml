@@ -22,13 +22,11 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Install Gradle & Build APK
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q gradle-8.7-bin.zip -d /opt/gradle
+          /opt/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon
 
       - name: Upload TG-V APK Artifact
         uses: actions/upload-artifact@v4
