@@ -260,16 +260,10 @@ class MainActivity : AppCompatActivity() {
         else if (enabled && db != 0) activeParts.add("Quiet $db dB")
         if (bassOn && bassPct > 0) activeParts.add("Bass $bassPct%")
 
-        val dpErr = VolumeOverlayService.lastError
-        val mode = VolumeOverlayService.engineMode
-        val bassFb = VolumeOverlayService.bassFallbackActive
+        val diag = VolumeOverlayService.diagSummary
         tvStatus.text = when {
-            dpErr != null -> "Error DP: $dpErr"
-            activeParts.isNotEmpty() && mode == "SAFE_DP" -> {
-                val bassNote = if (bassOn && bassPct > 0 && !bassFb) " (Bass tidak didukung di mode aman)" else ""
-                "AKTIF (Mode Aman v1.0) • ${activeParts.joinToString(" • ")}$bassNote"
-            }
-            activeParts.isNotEmpty() -> "AKTIF (Full DP) • ${activeParts.joinToString(" • ")}"
+            diag.isNotEmpty() -> diag
+            activeParts.isNotEmpty() -> "AKTIF • ${activeParts.joinToString(" • ")}"
             else -> "Nonaktif (Volume Standar HP)"
         }
 

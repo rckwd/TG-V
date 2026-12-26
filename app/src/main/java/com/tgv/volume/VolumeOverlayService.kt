@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -31,13 +32,14 @@ class VolumeOverlayService : Service() {
         const val ACTION_TOGGLE_BUBBLE = "com.tgv.volume.ACTION_TOGGLE_BUBBLE"
 
         var lastError: String? = null
-        var engineMode: String = "STANDBY" // FULL_DP, SAFE_DP, STANDBY, ERROR
-        var bassFallbackActive: Boolean = false
+        var engineMode: String = "STANDBY" // FULL_DP, SAFE_DP, LE_FALLBACK, STANDBY, ERROR
+        var diagSummary: String = ""
         var onStateUpdated: (() -> Unit)? = null
     }
 
     private var dynamicsProcessing: DynamicsProcessing? = null
-    private var currentDpTier: String = "NONE" // FULL_DP or SAFE_DP
+    private var currentDpTier: String = "NONE" // FULL_DP, SAFE_DP_1CH, SAFE_DP_2CH
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var bassBoost: BassBoost? = null
 
     private var windowManager: WindowManager? = null
@@ -76,12 +78,21 @@ class VolumeOverlayService : Service() {
         }
     }
 
+    private fun shortErr(e: Exception): String {
+        val msg = e.message ?: e.javaClass.simpleName
+        return if (msg.contains("Error: -")) {
+            "Err ${msg.substringAfter("Error: ").trim()}"
+        } else {
+            msg.take(40)
+        }
+    }
+
     /**
-     * Multi-tier DynamicsProcessing engine:
-     * - Tier 1 (FULL_DP): PreEQ (120Hz/250Hz untuk Bass) + Limiter (anti-pecah saat Boost)
-     * - Tier 2 (SAFE_DP): Config minimal PERSIS seperti v1.0 yang terbukti jalan di Redmi 13
-     *   (tanpa PreEQ/Limiter), sehingga Quiet -30 dB & Boost +12 dB tetap aman meskipun
-     *   HyperOS menolak Full DP dengan Error -3.
+     * Multi-engine cascade untuk HyperOS 3 / Redmi 13:
+     * 1. DynamicsProcessing Full (PreEQ + Limiter)
+     * 2. DynamicsProcessing Safe 1ch (persis v1.0)
+     * 3. DynamicsProcessing Safe 2ch (stereo)
+     * 4. LoudnessEnhancer(0) + BassBoost(0,0) fallback terpisah jika DP diblokir HAL
      */
     private fun applyAllAudioEffects() {
         val quietEnabled = VolumePrefs.isEnabled(this)
@@ -107,44 +118,44 @@ class VolumeOverlayService : Service() {
             releaseAllEffects()
             lastError = null
             engineMode = "STANDBY"
-            bassFallbackActive = false
+            diagSummary = ""
             return
         }
 
-        // Pastikan engine DynamicsProcessing siap (Tier 1 -> fallback Tier 2 v1.0)
+        val diagParts = mutableListOf<String>()
+
+        // 1. Coba DynamicsProcessing (Full -> Safe 1ch -> Safe 2ch)
         if (dynamicsProcessing == null) {
-            var fullErr: Exception? = null
+            var dpErr = ""
+
+            // Tier 1: Full DP (PreEQ + Limiter)
             try {
-                val configFull = DynamicsProcessing.Config.Builder(
+                val cfg = DynamicsProcessing.Config.Builder(
                     DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                     1,
-                    true, 2,   // preEq: Band 0 (120Hz), Band 1 (250Hz)
-                    false, 0,  // mbc off
-                    false, 0,  // postEq off
-                    true       // limiter on
+                    true, 2,
+                    false, 0,
+                    false, 0,
+                    true
                 ).build()
-                val dp = DynamicsProcessing(0, 0, configFull)
+                val dp = DynamicsProcessing(0, 0, cfg)
                 dp.setPreEqBandByChannelIndex(0, 0, DynamicsProcessing.EqBand(true, 120f, 0f))
                 dp.setPreEqBandByChannelIndex(0, 1, DynamicsProcessing.EqBand(true, 250f, 0f))
                 dp.setLimiterByChannelIndex(
                     0,
-                    DynamicsProcessing.Limiter(
-                        true, true, 0,
-                        1.0f, 60.0f, 4.0f, -1.0f, 0.0f
-                    )
+                    DynamicsProcessing.Limiter(true, true, 0, 1.0f, 60.0f, 4.0f, -1.0f, 0.0f)
                 )
                 dynamicsProcessing = dp
                 currentDpTier = "FULL_DP"
-                releaseBassBoostFallback()
             } catch (e: Exception) {
-                fullErr = e
+                dpErr = "Full:${shortErr(e)}"
                 releaseDynamicsProcessing()
             }
 
+            // Tier 2: Safe DP 1ch (v1.0)
             if (dynamicsProcessing == null) {
-                // Fallback Tier 2: PERSIS config TG-V v1.0 (terbukti jalan di Redmi 13 / HyperOS 3)
                 try {
-                    val configSafe = DynamicsProcessing.Config.Builder(
+                    val cfg = DynamicsProcessing.Config.Builder(
                         DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                         1,
                         false, 0,
@@ -152,67 +163,137 @@ class VolumeOverlayService : Service() {
                         false, 0,
                         false
                     ).build()
-                    dynamicsProcessing = DynamicsProcessing(0, 0, configSafe)
-                    currentDpTier = "SAFE_DP"
-                } catch (e2: Exception) {
+                    dynamicsProcessing = DynamicsProcessing(0, 0, cfg)
+                    currentDpTier = "SAFE_DP_1CH"
+                } catch (e: Exception) {
+                    dpErr += " | 1ch:${shortErr(e)}"
                     releaseDynamicsProcessing()
-                    releaseBassBoostFallback()
-                    currentDpTier = "NONE"
-                    engineMode = "ERROR"
-                    lastError = e2.message ?: fullErr?.message ?: e2.javaClass.simpleName
-                    return
                 }
+            }
+
+            // Tier 3: Safe DP 2ch (stereo)
+            if (dynamicsProcessing == null) {
+                try {
+                    val cfg = DynamicsProcessing.Config.Builder(
+                        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                        2,
+                        false, 0,
+                        false, 0,
+                        false, 0,
+                        false
+                    ).build()
+                    dynamicsProcessing = DynamicsProcessing(0, 0, cfg)
+                    currentDpTier = "SAFE_DP_2CH"
+                } catch (e: Exception) {
+                    dpErr += " | 2ch:${shortErr(e)}"
+                    releaseDynamicsProcessing()
+                }
+            }
+
+            if (dynamicsProcessing == null && dpErr.isNotEmpty()) {
+                diagParts.add("DP[$dpErr]")
             }
         }
 
-        // Terapkan gain & bass
-        try {
-            dynamicsProcessing?.setInputGainAllChannelsTo(targetGainDb)
-
-            if (currentDpTier == "FULL_DP") {
-                val gain120 = if (bassActive) (bassPct * 10f) / 100f else 0f
-                val gain250 = if (bassActive) (bassPct * 5f) / 100f else 0f
-                dynamicsProcessing?.setPreEqBandAllChannelsTo(
-                    0, DynamicsProcessing.EqBand(bassActive, 120f, gain120)
-                )
-                dynamicsProcessing?.setPreEqBandAllChannelsTo(
-                    1, DynamicsProcessing.EqBand(bassActive, 250f, gain250)
-                )
-                releaseBassBoostFallback()
-                bassFallbackActive = false
-            } else {
-                // SAFE_DP (v1.0): coba BassBoost opsional secara terpisah tanpa mengganggu DP
-                applyBassBoostFallback(bassActive, bassPct)
+        // Jika DP berhasil hidup, gunakan DP
+        val dp = dynamicsProcessing
+        if (dp != null) {
+            releaseLoudnessFallback()
+            try {
+                dp.setInputGainAllChannelsTo(targetGainDb)
+                if (currentDpTier == "FULL_DP") {
+                    val gain120 = if (bassActive) (bassPct * 10f) / 100f else 0f
+                    val gain250 = if (bassActive) (bassPct * 5f) / 100f else 0f
+                    dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(bassActive, 120f, gain120))
+                    dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(bassActive, 250f, gain250))
+                    releaseBassBoostFallback()
+                    diagParts.add("DP:OK(Full)")
+                } else {
+                    val bbOk = applyBassBoostFallback(bassActive, bassPct)
+                    diagParts.add("DP:OK($currentDpTier)")
+                    if (bassActive) diagParts.add(if (bbOk) "BB:OK" else "BB:FAIL")
+                }
+                dp.enabled = true
+                engineMode = if (currentDpTier == "FULL_DP") "FULL_DP" else "SAFE_DP"
+                lastError = null
+                diagSummary = diagParts.joinToString(" • ")
+                return
+            } catch (e: Exception) {
+                diagParts.add("DPApply:${shortErr(e)}")
+                releaseDynamicsProcessing()
             }
+        }
 
-            dynamicsProcessing?.enabled = true
+        // 2. Fallback Engine: LoudnessEnhancer (Session 0) + BassBoost (Session 0)
+        // Berguna kalau DP diblokir Error -3 di HyperOS 3
+        var leOk = false
+        var leStatus = "LE:SKIP"
+        if (targetGainDb > 0f) {
+            try {
+                if (loudnessEnhancer == null) {
+                    loudnessEnhancer = LoudnessEnhancer(0)
+                }
+                val gainMb = (targetGainDb * 100f).toInt().coerceIn(0, 1200)
+                loudnessEnhancer?.setTargetGain(gainMb)
+                loudnessEnhancer?.enabled = true
+                leOk = true
+                leStatus = "LE:OK(+${targetGainDb.toInt()}dB)"
+            } catch (e: Exception) {
+                leStatus = "LE:${shortErr(e)}"
+                releaseLoudnessFallback()
+            }
+        } else {
+            releaseLoudnessFallback()
+            if (targetGainDb < 0f) {
+                leStatus = "Quiet:Butuh DP"
+            }
+        }
+        diagParts.add(leStatus)
+
+        var bbOk = false
+        if (bassActive) {
+            bbOk = applyBassBoostFallback(true, bassPct)
+            diagParts.add(if (bbOk) "BB:OK($bassPct%)" else "BB:FAIL")
+        } else {
+            releaseBassBoostFallback()
+        }
+
+        diagSummary = diagParts.joinToString(" • ")
+        if (leOk || bbOk) {
+            engineMode = "LE_FALLBACK"
             lastError = null
-            engineMode = currentDpTier
-        } catch (e: Exception) {
-            e.printStackTrace()
-            lastError = e.message ?: e.javaClass.simpleName
+        } else {
             engineMode = "ERROR"
-            releaseAllEffects()
+            lastError = diagSummary
         }
     }
 
-    private fun applyBassBoostFallback(bassActive: Boolean, bassPct: Int) {
+    private fun applyBassBoostFallback(bassActive: Boolean, bassPct: Int): Boolean {
         if (!bassActive) {
             releaseBassBoostFallback()
-            bassFallbackActive = false
-            return
+            return false
         }
-        try {
+        return try {
             if (bassBoost == null) {
                 bassBoost = BassBoost(0, 0)
             }
             val strength = ((bassPct * 1000) / 100).coerceIn(0, 1000).toShort()
             bassBoost?.setStrength(strength)
             bassBoost?.enabled = true
-            bassFallbackActive = true
+            true
         } catch (_: Exception) {
             releaseBassBoostFallback()
-            bassFallbackActive = false
+            false
+        }
+    }
+
+    private fun releaseLoudnessFallback() {
+        try {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        } catch (_: Exception) {
+        } finally {
+            loudnessEnhancer = null
         }
     }
 
@@ -239,6 +320,7 @@ class VolumeOverlayService : Service() {
 
     private fun releaseAllEffects() {
         releaseDynamicsProcessing()
+        releaseLoudnessFallback()
         releaseBassBoostFallback()
     }
 
@@ -416,35 +498,14 @@ class VolumeOverlayService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val parts = mutableListOf<String>()
-        val quietOn = VolumePrefs.isEnabled(this) && VolumePrefs.getGainDb(this) != 0
-        val boostOn = VolumePrefs.isBoostEnabled(this) && VolumePrefs.getBoostPct(this) > 0
-        val bassOn = VolumePrefs.isBassEnabled(this) && VolumePrefs.getBassPct(this) > 0
-
-        if (boostOn) {
-            val pct = VolumePrefs.getBoostPct(this)
-            parts.add("Boost +${(pct * 12) / 100} dB")
-        } else if (quietOn) {
-            parts.add("Quiet ${VolumePrefs.getGainDb(this)} dB")
-        }
-        if (bassOn) {
-            parts.add("Bass ${VolumePrefs.getBassPct(this)}%")
-        }
-        val err = lastError
-        val statusText = when {
-            err != null -> "Error DP: $err"
-            parts.isNotEmpty() && engineMode == "SAFE_DP" -> "Aman v1.0: ${parts.joinToString(" • ")}"
-            parts.isNotEmpty() -> "Aktif: ${parts.joinToString(" • ")}"
-            else -> "Standby (Volume Normal)"
-        }
-
+        val statusText = if (diagSummary.isNotEmpty()) diagSummary else "Standby (Volume Normal)"
         val pending = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("TG-V v2.2 (Safe DP)")
+            .setContentTitle("TG-V v2.4")
             .setContentText(statusText)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(pending)
