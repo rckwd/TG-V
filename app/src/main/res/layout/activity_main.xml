@@ -34,7 +34,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="TG-V v2.4"
+                        android:text="TG-V v2.5"
                         android:textColor="#F8FAFC"
                         android:textSize="24sp"
                         android:textStyle="bold" />
@@ -173,6 +173,64 @@
                     android:textColor="#E2E8F0"
                     android:backgroundTint="#334155" />
             </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Mode Quiet (-dB):"
+                android:textColor="#94A3B8"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnModePostGain"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:text="PostGain"
+                    android:textAllCaps="false"
+                    android:textSize="11sp"
+                    android:textColor="#F8FAFC"
+                    android:backgroundTint="#0284C7" />
+
+                <Button
+                    android:id="@+id/btnModeInput"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:text="InputGain"
+                    android:textAllCaps="false"
+                    android:textSize="11sp"
+                    android:textColor="#94A3B8"
+                    android:backgroundTint="#0F172A" />
+
+                <Button
+                    android:id="@+id/btnModeEq"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:text="EQ Cut"
+                    android:textAllCaps="false"
+                    android:textSize="11sp"
+                    android:textColor="#94A3B8"
+                    android:backgroundTint="#0F172A" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Tips: matikan Boost Bass saat pakai Quiet -dB."
+                android:textColor="#64748B"
+                android:textSize="10sp" />
         </LinearLayout>
 
         <!-- Boost Suara Card -->

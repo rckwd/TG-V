@@ -10,9 +10,14 @@ object VolumePrefs {
     const val MAX_BOOST_MB = 1200 // +12 dB max
     const val MAX_BASS_STRENGTH = 1000 // 0..1000 (0%..100%)
 
+    const val QUIET_MODE_POSTGAIN = "POSTGAIN"
+    const val QUIET_MODE_INPUT = "INPUT"
+    const val QUIET_MODE_EQ = "EQ"
+
     private const val PREF_NAME = "tgv_v1_prefs"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_DB = "gain_db"
+    private const val KEY_QUIET_MODE = "quiet_mode"
     private const val KEY_BOOST_ENABLED = "boost_enabled"
     private const val KEY_BOOST_PCT = "boost_pct" // 0..100 (%) -> 0..+12 dB
     private const val KEY_BASS_ENABLED = "bass_enabled"
@@ -36,6 +41,15 @@ object VolumePrefs {
     fun setGainDb(context: Context, db: Int) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putInt(KEY_DB, db.coerceIn(MIN_DB, MAX_DB)).apply()
+    }
+
+    fun getQuietMode(context: Context): String =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_QUIET_MODE, QUIET_MODE_POSTGAIN) ?: QUIET_MODE_POSTGAIN
+
+    fun setQuietMode(context: Context, mode: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_QUIET_MODE, mode).apply()
     }
 
     fun isBoostEnabled(context: Context): Boolean =

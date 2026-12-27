@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.IBinder
@@ -41,6 +42,7 @@ class VolumeOverlayService : Service() {
     private var currentDpTier: String = "NONE" // FULL_DP, SAFE_DP_1CH, SAFE_DP_2CH
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var bassBoost: BassBoost? = null
+    private var equalizer: Equalizer? = null
 
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
@@ -89,14 +91,16 @@ class VolumeOverlayService : Service() {
 
     /**
      * Multi-engine cascade untuk HyperOS 3 / Redmi 13:
-     * 1. DynamicsProcessing Full (PreEQ + Limiter)
-     * 2. DynamicsProcessing Safe 1ch (persis v1.0)
-     * 3. DynamicsProcessing Safe 2ch (stereo)
-     * 4. LoudnessEnhancer(0) + BassBoost(0,0) fallback terpisah jika DP diblokir HAL
+     * 1. DynamicsProcessing Full (PreEQ + Limiter postGain)
+     * 2. DynamicsProcessing Safe 1ch
+     * 3. DynamicsProcessing Safe 2ch
+     * 4. Equalizer(0,0) cut untuk -dB jika HAL mengabaikan negative gain DP
+     * 5. LoudnessEnhancer(0) + BassBoost(0,0) fallback untuk +dB / bass
      */
     private fun applyAllAudioEffects() {
         val quietEnabled = VolumePrefs.isEnabled(this)
         val quietDb = VolumePrefs.getGainDb(this).coerceIn(VolumePrefs.MIN_DB, VolumePrefs.MAX_DB)
+        val quietMode = VolumePrefs.getQuietMode(this)
 
         val boostEnabled = VolumePrefs.isBoostEnabled(this)
         val boostPct = VolumePrefs.getBoostPct(this).coerceIn(0, 100)
@@ -152,7 +156,7 @@ class VolumeOverlayService : Service() {
                 releaseDynamicsProcessing()
             }
 
-            // Tier 2: Safe DP 1ch (v1.0)
+            // Tier 2: Safe DP 1ch
             if (dynamicsProcessing == null) {
                 try {
                     val cfg = DynamicsProcessing.Config.Builder(
@@ -195,24 +199,78 @@ class VolumeOverlayService : Service() {
             }
         }
 
-        // Jika DP berhasil hidup, gunakan DP
+        // Jika DP berhasil hidup
         val dp = dynamicsProcessing
         if (dp != null) {
             releaseLoudnessFallback()
             try {
-                dp.setInputGainAllChannelsTo(targetGainDb)
+                if (targetGainDb < 0f) {
+                    when (quietMode) {
+                        VolumePrefs.QUIET_MODE_EQ -> {
+                            dp.setInputGainAllChannelsTo(0f)
+                            if (currentDpTier == "FULL_DP") {
+                                dp.setLimiterAllChannelsTo(
+                                    DynamicsProcessing.Limiter(true, true, 0, 1.0f, 60.0f, 4.0f, -1.0f, 0.0f)
+                                )
+                            }
+                            val eqLabel = applyEqualizerCutFallback(targetGainDb)
+                            diagParts.add("DP:OK($currentDpTier)")
+                            diagParts.add(eqLabel)
+                        }
+                        VolumePrefs.QUIET_MODE_INPUT -> {
+                            releaseEqualizerFallback()
+                            dp.setInputGainAllChannelsTo(targetGainDb)
+                            if (currentDpTier == "FULL_DP") {
+                                dp.setLimiterAllChannelsTo(
+                                    DynamicsProcessing.Limiter(true, true, 0, 1.0f, 60.0f, 4.0f, -1.0f, 0.0f)
+                                )
+                            }
+                            diagParts.add("DP:OK($currentDpTier)")
+                            diagParts.add("IG:${targetGainDb.toInt()}dB")
+                        }
+                        else -> {
+                            // Default: POSTGAIN via Limiter.postGain (paling reliable untuk -dB di HyperOS 3)
+                            releaseEqualizerFallback()
+                            if (currentDpTier == "FULL_DP") {
+                                dp.setInputGainAllChannelsTo(0f)
+                                dp.setLimiterAllChannelsTo(
+                                    DynamicsProcessing.Limiter(true, true, 0, 1.0f, 60.0f, 4.0f, -1.0f, targetGainDb)
+                                )
+                                diagParts.add("DP:OK(Full)")
+                                diagParts.add("PG:${targetGainDb.toInt()}dB")
+                            } else {
+                                dp.setInputGainAllChannelsTo(targetGainDb)
+                                diagParts.add("DP:OK($currentDpTier)")
+                                diagParts.add("IG:${targetGainDb.toInt()}dB")
+                            }
+                        }
+                    }
+                } else {
+                    // Normal (0 dB) atau Boost (+dB) -> identik dengan v2.4
+                    releaseEqualizerFallback()
+                    dp.setInputGainAllChannelsTo(targetGainDb)
+                    if (currentDpTier == "FULL_DP") {
+                        dp.setLimiterAllChannelsTo(
+                            DynamicsProcessing.Limiter(true, true, 0, 1.0f, 60.0f, 4.0f, -1.0f, 0.0f)
+                        )
+                        diagParts.add("DP:OK(Full)")
+                        if (targetGainDb > 0f) diagParts.add("IG:+${targetGainDb.toInt()}dB")
+                    } else {
+                        diagParts.add("DP:OK($currentDpTier)")
+                    }
+                }
+
                 if (currentDpTier == "FULL_DP") {
                     val gain120 = if (bassActive) (bassPct * 10f) / 100f else 0f
                     val gain250 = if (bassActive) (bassPct * 5f) / 100f else 0f
                     dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(bassActive, 120f, gain120))
                     dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(bassActive, 250f, gain250))
                     releaseBassBoostFallback()
-                    diagParts.add("DP:OK(Full)")
                 } else {
                     val bbOk = applyBassBoostFallback(bassActive, bassPct)
-                    diagParts.add("DP:OK($currentDpTier)")
                     if (bassActive) diagParts.add(if (bbOk) "BB:OK" else "BB:FAIL")
                 }
+
                 dp.enabled = true
                 engineMode = if (currentDpTier == "FULL_DP") "FULL_DP" else "SAFE_DP"
                 lastError = null
@@ -224,11 +282,12 @@ class VolumeOverlayService : Service() {
             }
         }
 
-        // 2. Fallback Engine: LoudnessEnhancer (Session 0) + BassBoost (Session 0)
-        // Berguna kalau DP diblokir Error -3 di HyperOS 3
+        // 2. Fallback Engine jika DP diblokir HAL
         var leOk = false
+        var eqOk = false
         var leStatus = "LE:SKIP"
         if (targetGainDb > 0f) {
+            releaseEqualizerFallback()
             try {
                 if (loudnessEnhancer == null) {
                     loudnessEnhancer = LoudnessEnhancer(0)
@@ -242,11 +301,14 @@ class VolumeOverlayService : Service() {
                 leStatus = "LE:${shortErr(e)}"
                 releaseLoudnessFallback()
             }
+        } else if (targetGainDb < 0f) {
+            releaseLoudnessFallback()
+            val eqLabel = applyEqualizerCutFallback(targetGainDb)
+            eqOk = eqLabel.startsWith("EQ:") && !eqLabel.contains("FAIL") && !eqLabel.contains("Err")
+            leStatus = eqLabel
         } else {
             releaseLoudnessFallback()
-            if (targetGainDb < 0f) {
-                leStatus = "Quiet:Butuh DP"
-            }
+            releaseEqualizerFallback()
         }
         diagParts.add(leStatus)
 
@@ -259,12 +321,46 @@ class VolumeOverlayService : Service() {
         }
 
         diagSummary = diagParts.joinToString(" • ")
-        if (leOk || bbOk) {
+        if (leOk || eqOk || bbOk) {
             engineMode = "LE_FALLBACK"
             lastError = null
         } else {
             engineMode = "ERROR"
             lastError = diagSummary
+        }
+    }
+
+    private fun applyEqualizerCutFallback(targetGainDb: Float): String {
+        return try {
+            if (equalizer == null) {
+                equalizer = Equalizer(0, 0)
+            }
+            val eq = equalizer ?: return "EQ:FAIL"
+            val range = eq.bandLevelRange
+            val minMb = range[0].toInt() // biasanya -1500 mB (-15 dB)
+            val bands = eq.numberOfBands.toInt()
+            // Map -30..0 dB secara proporsional ke minMb..0 mB
+            val ratio = (targetGainDb / VolumePrefs.MIN_DB.toFloat()).coerceIn(0f, 1f)
+            val levelMb = (minMb * ratio).toInt().coerceIn(minMb, 0).toShort()
+            for (b in 0 until bands) {
+                eq.setBandLevel(b.toShort(), levelMb)
+            }
+            eq.enabled = true
+            val actualDb = levelMb / 100
+            "EQ:${actualDb}dB(${bands}b)"
+        } catch (e: Exception) {
+            releaseEqualizerFallback()
+            "EQ:${shortErr(e)}"
+        }
+    }
+
+    private fun releaseEqualizerFallback() {
+        try {
+            equalizer?.enabled = false
+            equalizer?.release()
+        } catch (_: Exception) {
+        } finally {
+            equalizer = null
         }
     }
 
@@ -320,6 +416,7 @@ class VolumeOverlayService : Service() {
 
     private fun releaseAllEffects() {
         releaseDynamicsProcessing()
+        releaseEqualizerFallback()
         releaseLoudnessFallback()
         releaseBassBoostFallback()
     }
@@ -505,7 +602,7 @@ class VolumeOverlayService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("TG-V v2.4")
+            .setContentTitle("TG-V v2.5")
             .setContentText(statusText)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(pending)
